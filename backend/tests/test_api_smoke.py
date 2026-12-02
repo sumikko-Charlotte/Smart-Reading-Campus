@@ -6,7 +6,7 @@
 """
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 _TEST_DB = Path(__file__).resolve().parent / ".test_smoke.db"
@@ -251,10 +251,11 @@ def main() -> None:
         json={
             "title": f"{PREFIX}摄影展",
             "category": "exhibition",
-            "start_at": "2026-12-05T14:00:00+08:00",
-            "end_at": "2026-12-05T17:00:00+08:00",
-            "signup_start_at": "2026-10-01T00:00:00+08:00",
-            "signup_end_at": "2026-12-01T00:00:00+08:00",
+            # 报名窗口必须覆盖当前时间（写死日期会随时间流逝失效），start_at 放在 5 天后
+            "start_at": (datetime.now(timezone(timedelta(hours=8))) + timedelta(days=5)).isoformat(),
+            "end_at": (datetime.now(timezone(timedelta(hours=8))) + timedelta(days=5, hours=3)).isoformat(),
+            "signup_start_at": (datetime.now(timezone(timedelta(hours=8))) - timedelta(days=1)).isoformat(),
+            "signup_end_at": (datetime.now(timezone(timedelta(hours=8))) + timedelta(days=1)).isoformat(),
             "need_certificate": True,
         },
         headers=auth(tokens["student_creator"]),

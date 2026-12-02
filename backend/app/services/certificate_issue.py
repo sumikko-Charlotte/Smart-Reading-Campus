@@ -24,12 +24,16 @@ def issue_for_signup(
     issued_by: str = "",
     issued_by_name: str = "系统自动发放",
 ) -> Optional[Certificate]:
-    """签到 + 签退齐全且活动已定级时，为学生生成一张证书（幂等）。"""
-    if not activity.need_certificate:
+    """组会口径：所有活动均生成电子证书。
+
+    发证条件（幂等）：
+    - 已签到；且
+    - 活动启用签退时需已完成签退；未启用签退的活动签到即视为全程完成。
+    活动等级只影响证书名称与编号段，不再作为发证门槛。
+    """
+    if not signup.checked_in_at:
         return None
-    if activity.level not in (ActivityLevel.SCHOOL.value, ActivityLevel.COLLEGE.value):
-        return None
-    if not signup.checked_in_at or not signup.checked_out_at:
+    if activity.checkout_enabled and not signup.checked_out_at:
         return None
 
     existing = db.scalar(
@@ -48,9 +52,12 @@ def issue_for_signup(
     if student is None or student.is_deleted:
         return None
 
+    level = activity.level if activity.level in (ActivityLevel.SCHOOL.value, ActivityLevel.COLLEGE.value) else ""
+    level_code = {"school": "S", "college": "C"}.get(level, "N")
+    certificate_name = "荣誉证书" if level else "参与证书"
+
     verify_code = _verify_code()
     year = datetime.now(timezone.utc).year
-    level_code = "S" if activity.level == ActivityLevel.SCHOOL.value else "C"
     cert = Certificate(
         certificate_id=new_id("certificate"),
         serial_no=f"ZYYC-{year}-{level_code}-{verify_code}",
@@ -61,8 +68,8 @@ def issue_for_signup(
         college=student.college,
         activity_id=activity.activity_id,
         activity_title=activity.title,
-        activity_level=activity.level,
-        certificate_name="荣誉证书",
+        activity_level=level or ActivityLevel.NONE.value,
+        certificate_name=certificate_name,
         seal_name="北京邮电大学图书馆",
         issued_by=issued_by,
         issued_by_name=issued_by_name,

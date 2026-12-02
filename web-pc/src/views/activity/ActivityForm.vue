@@ -28,6 +28,11 @@
                 <el-option v-for="c in ACTIVITY_CATEGORY" :key="c.value" :label="c.label" :value="c.value" />
               </el-select>
             </el-form-item>
+            <el-form-item label="活动来源">
+              <el-radio-group v-model="form.scope">
+                <el-radio-button v-for="s in ACTIVITY_SCOPE" :key="s.value" :value="s.value">{{ s.label }}</el-radio-button>
+              </el-radio-group>
+            </el-form-item>
             <el-form-item label="活动地点">
               <el-input v-model="form.location" placeholder="如：图书馆三层报告厅 / 线上" />
             </el-form-item>
@@ -66,11 +71,16 @@
             <el-form-item label="不限名额">
               <el-switch :model-value="form.capacity === 0" @change="(v) => (form.capacity = v ? 0 : 50)" />
             </el-form-item>
-            <el-form-item label="电子证书">
-              <el-switch v-model="form.need_certificate" />
+            <el-form-item label="满员候补">
+              <el-switch v-model="form.allow_waitlist" />
+              <span class="form-tip">名额满后自动进入候补队列，有名额释放时按顺序自动递补</span>
             </el-form-item>
-            <el-form-item v-if="form.need_certificate" label="证书模板">
-              <el-input v-model="form.certificate_template_id" placeholder="可留空" />
+            <el-form-item label="启用签退">
+              <el-switch v-model="form.checkout_enabled" />
+              <span class="form-tip">开启：签到并签退后发放证书；关闭：签到即视为全程完成并发放证书</span>
+            </el-form-item>
+            <el-form-item label="电子证书">
+              <span class="form-tip">所有活动均自动生成电子证书（唯一编号、图书馆落款），完成签到{{ form.checkout_enabled ? '并签退' : '' }}后即可在「我的证书」下载</span>
             </el-form-item>
           </el-form>
         </div>
@@ -100,7 +110,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { createActivity, generateActivityCopy, getActivity, updateActivity } from '@/api/activity'
-import { ACTIVITY_CATEGORY } from '@/constants'
+import { ACTIVITY_CATEGORY, ACTIVITY_SCOPE } from '@/constants'
 
 const route = useRoute()
 const router = useRouter()
@@ -114,6 +124,7 @@ const form = reactive({
   title: '',
   subtitle: '',
   category: 'reading_share',
+  scope: 'internal',
   location: '',
   cover_url: '',
   summary: '',
@@ -123,8 +134,8 @@ const form = reactive({
   start_at: null,
   end_at: null,
   capacity: 50,
-  need_certificate: false,
-  certificate_template_id: '',
+  allow_waitlist: true,
+  checkout_enabled: true,
   ai_copy: ''
 })
 
@@ -142,6 +153,7 @@ function buildPayload() {
     title: form.title,
     subtitle: form.subtitle,
     category: form.category,
+    scope: form.scope,
     location: form.location,
     cover_url: form.cover_url,
     summary: form.summary,
@@ -151,8 +163,8 @@ function buildPayload() {
     start_at: toISO(form.start_at) || new Date().toISOString(),
     end_at: toISO(form.end_at),
     capacity: form.capacity,
-    need_certificate: form.need_certificate,
-    certificate_template_id: form.certificate_template_id
+    allow_waitlist: form.allow_waitlist,
+    checkout_enabled: form.checkout_enabled
   }
 }
 
@@ -205,5 +217,12 @@ onMounted(loadDetail)
 .section-title {
   font-size: 15px;
   margin: 0 0 12px;
+}
+
+.form-tip {
+  margin-left: 10px;
+  font-size: 12px;
+  color: #909399;
+  line-height: 1.4;
 }
 </style>

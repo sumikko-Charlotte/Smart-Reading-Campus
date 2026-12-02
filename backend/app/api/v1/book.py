@@ -236,6 +236,7 @@ def recommend_books(
             "degraded_reason": result.get("degraded_reason") or "",
             "trace": result.get("trace") or [],
             "explanation": (result.get("result") or {}).get("explanation") or "",
+            "strategy": (result.get("result") or {}).get("strategy") or "",
             "steps": result.get("steps") or 0,
         }
     )

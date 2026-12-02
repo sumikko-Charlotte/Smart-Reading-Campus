@@ -52,6 +52,8 @@ from app.schemas.activity import (
     ActivityStatusChange,
     ActivitySubmitRequest,
     ActivityUpdate,
+    CheckinCodeOut,
+    CheckinRequest,
     EmptyPayload,
 )
 from app.services import certificate_issue
@@ -69,9 +71,9 @@ def _as_utc(value: datetime) -> datetime:
 
 
 PUBLIC_FIELDS = {
-    "activity_id", "title", "subtitle", "category", "cover_url", "summary", "content", "location",
+    "activity_id", "title", "subtitle", "category", "scope", "cover_url", "summary", "content", "location",
     "organizer_name", "signup_start_at", "signup_end_at", "start_at", "end_at", "capacity",
-    "signup_count", "status", "level", "need_certificate",
+    "signup_count", "waitlist_count", "allow_waitlist", "checkout_enabled", "status", "level", "need_certificate",
 }
 
 
@@ -144,6 +146,7 @@ def list_activities(
     status: str = Query(default="", description="draft/pending_review/rejected/published/signup_closed/ongoing/finished/cancelled"),
     category: str = Query(default=""),
     level: str = Query(default="", description="school / college"),
+    scope: str = Query(default="", description="活动来源范围：internal=馆内 / social=社会阅读推广"),
     current: CurrentUser = Depends(get_optional_user),
     db: Session = Depends(get_db),
 ):
@@ -171,6 +174,8 @@ def list_activities(
         stmt = stmt.where(Activity.category == category)
     if level:
         stmt = stmt.where(Activity.level == level)
+    if scope:
+        stmt = stmt.where(Activity.scope == scope)
 
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     if pq.order_by not in {"start_at", "created_at"}:
@@ -554,6 +559,7 @@ def activity_feed(
                 "excerpt": row.subtitle or row.summary or "",
                 "cover_url": row.cover_url,
                 "category": row.category,
+                "scope": row.scope,
                 "status": row.status,
                 "level": row.level,
                 "location": row.location,
@@ -563,6 +569,9 @@ def activity_feed(
                 "signup_end_at": row.signup_end_at,
                 "signup_count": row.signup_count,
                 "capacity": row.capacity,
+                "waitlist_count": row.waitlist_count,
+                "allow_waitlist": row.allow_waitlist,
+                "checkout_enabled": row.checkout_enabled,
                 "need_certificate": row.need_certificate,
                 "organizer_id": row.organizer_id,
                 "organizer_name": row.organizer_name,
@@ -626,11 +635,12 @@ def get_activity(activity_id: str, current: CurrentUser = Depends(get_optional_u
 
 @router.post(
     "/{activity_id}/checkin",
-    summary="活动签到（本人）",
+    summary="活动签到（本人；扫码签到需携带签到码）",
     dependencies=[Depends(require_permissions(Permission.ACTIVITY_SIGNUP))],
 )
 def checkin_activity(
     activity_id: str,
+    payload: CheckinRequest | None = None,
     current: CurrentUser = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -653,7 +663,16 @@ def checkin_activity(
         )
     )
     if signup is None or signup.status != SignupStatus.APPROVED.value:
-        raise BizError(CODE_ILLEGAL_STATE, "请先报名该活动")
+        raise BizError(CODE_ILLEGAL_STATE, "请先报名该活动（候补中需等待递补为正式报名）")
+
+    # 扫码签到：活动设置了签到码则必须凭码签到
+    expected_code = (activity.checkin_code or "").strip()
+    if expected_code:
+        provided = ((payload.code if payload else "") or "").strip()
+        if not provided:
+            raise BizError(CODE_PARAM_ERROR, "该活动为扫码签到，请扫描现场二维码获取签到码")
+        if provided.upper() != expected_code.upper():
+            raise BizError(CODE_ILLEGAL_STATE, "签到码不正确，请核对现场二维码")
 
     now = datetime.now(timezone.utc)
     start_at = _as_utc(activity.start_at)
@@ -667,12 +686,22 @@ def checkin_activity(
 
     signup.checked_in_at = now
     activity.checkin_count = (activity.checkin_count or 0) + 1
+
+    # 签退未启用的活动：签到即视为全程完成，立即发证
+    cert = None
+    if not activity.checkout_enabled:
+        cert = certificate_issue.issue_for_signup(db, activity, signup, issued_by_name="系统自动发放")
+
     db.commit()
     db.refresh(signup)
-    return ok(
-        {"checked_in_at": signup.checked_in_at, "checked_out_at": signup.checked_out_at},
-        message="签到成功",
-    )
+    data = {"checked_in_at": signup.checked_in_at, "checked_out_at": signup.checked_out_at}
+    if cert is not None:
+        data["certificate"] = {
+            "certificate_id": cert.certificate_id,
+            "serial_no": cert.serial_no,
+            "verify_code": cert.verify_code,
+        }
+    return ok(data, message="签到成功" + ("，证书已发放" if cert is not None else ""))
 
 
 @router.post(
@@ -688,6 +717,8 @@ def checkout_activity(
     activity = db.get(Activity, activity_id)
     if activity is None or activity.is_deleted:
         raise BizError(CODE_NOT_FOUND, "活动不存在")
+    if not activity.checkout_enabled:
+        raise BizError(CODE_ILLEGAL_STATE, "该活动未启用签退，签到即视为完成")
 
     signup = db.scalar(
         select(ActivitySignup).where(
@@ -733,7 +764,7 @@ def checkout_activity(
     )
 
 
-@router.post("/{activity_id}/signups", status_code=201, summary="报名（访客不可报名）", dependencies=[Depends(require_permissions(Permission.ACTIVITY_SIGNUP))])
+@router.post("/{activity_id}/signups", status_code=201, summary="报名（访客不可报名；满员自动进入候补）", dependencies=[Depends(require_permissions(Permission.ACTIVITY_SIGNUP))])
 def signup_activity(
     activity_id: str,
     payload: EmptyPayload,
@@ -761,8 +792,16 @@ def signup_activity(
     )
     if existing is not None and existing.status in (SignupStatus.APPROVED.value, SignupStatus.PENDING.value):
         raise BizError(CODE_ILLEGAL_STATE, "已报名")
+    if existing is not None and existing.status == SignupStatus.WAITLISTED.value:
+        raise BizError(CODE_ILLEGAL_STATE, "已在候补队列中，请耐心等待名额释放")
+
+    has_capacity = row.capacity == 0 or row.signup_count < row.capacity
+    waitlisted = not has_capacity and bool(row.allow_waitlist)
+    if not has_capacity and not row.allow_waitlist:
+        raise BizError(CODE_ILLEGAL_STATE, "活动名额已满")
+
     if existing is not None and existing.status == SignupStatus.CANCELLED.value:
-        existing.status = SignupStatus.APPROVED.value
+        existing.status = SignupStatus.WAITLISTED.value if waitlisted else SignupStatus.APPROVED.value
         existing.signed_up_at = now
         existing.is_deleted = False
         db.flush()
@@ -772,7 +811,7 @@ def signup_activity(
             signup_id=new_id("signup"),
             activity_id=activity_id,
             user_id=current.user_id,
-            status=SignupStatus.APPROVED.value,
+            status=SignupStatus.WAITLISTED.value if waitlisted else SignupStatus.APPROVED.value,
             signed_up_at=now,
         )
         db.add(signup)
@@ -781,6 +820,12 @@ def signup_activity(
         except IntegrityError as exc:
             db.rollback()
             raise BizError(CODE_ILLEGAL_STATE, "已报名") from exc
+
+    if waitlisted:
+        row.waitlist_count = (row.waitlist_count or 0) + 1
+        db.commit()
+        db.refresh(signup)
+        return ok(ActivitySignupOut.model_validate(signup).model_dump(), message="名额已满，已加入候补队列；有名额释放将自动递补")
 
     reserved = db.execute(
         update(Activity)
@@ -796,7 +841,149 @@ def signup_activity(
         raise BizError(CODE_ILLEGAL_STATE, "活动名额已满")
     db.commit()
     db.refresh(signup)
-    return ok(ActivitySignupOut.model_validate(signup).model_dump(), message="ok")
+    return ok(ActivitySignupOut.model_validate(signup).model_dump(), message="报名成功")
+
+
+def _promote_next_waitlisted(db: Session, activity: Activity) -> ActivitySignup | None:
+    """名额释放后自动递补最早的候补者（返回递补对象，未递补返回 None）。"""
+    if not activity.allow_waitlist:
+        return None
+    if activity.capacity and activity.signup_count >= activity.capacity:
+        return None
+    candidate = db.scalar(
+        select(ActivitySignup)
+        .where(
+            ActivitySignup.activity_id == activity.activity_id,
+            ActivitySignup.status == SignupStatus.WAITLISTED.value,
+            ActivitySignup.is_deleted.is_(False),
+        )
+        .order_by(ActivitySignup.signed_up_at.asc())
+        .limit(1)
+    )
+    if candidate is None:
+        return None
+    candidate.status = SignupStatus.APPROVED.value
+    activity.waitlist_count = max((activity.waitlist_count or 0) - 1, 0)
+    db.execute(
+        update(Activity)
+        .where(Activity.activity_id == activity.activity_id, Activity.signup_count < activity.capacity)
+        .values(signup_count=Activity.signup_count + 1)
+    )
+    user = db.get(User, candidate.user_id)
+    svc.notify_user(
+        db,
+        candidate.user_id,
+        type=NotificationType.ACTIVITY_STATUS.value,
+        title=f"候补成功：{activity.title}",
+        content="有参与者取消报名释放名额，你已从候补队列自动递补为正式报名，请按活动时间参加。",
+        ref_type="activity",
+        ref_id=activity.activity_id,
+    )
+    _ = user  # 占位避免未使用告警
+    return candidate
+
+
+@router.post("/{activity_id}/signups/cancel", summary="取消报名（名额自动释放并递补候补）", dependencies=[Depends(require_permissions(Permission.ACTIVITY_SIGNUP))])
+def cancel_signup(
+    activity_id: str,
+    payload: EmptyPayload,
+    current: CurrentUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    activity = db.get(Activity, activity_id)
+    if activity is None or activity.is_deleted:
+        raise BizError(CODE_NOT_FOUND, "活动不存在")
+    if activity.status in {ActivityStatus.ONGOING.value, ActivityStatus.FINISHED.value}:
+        raise BizError(CODE_ILLEGAL_STATE, "活动已开始或结束，不能取消报名")
+
+    signup = db.scalar(
+        select(ActivitySignup).where(
+            ActivitySignup.activity_id == activity_id,
+            ActivitySignup.user_id == current.user_id,
+            ActivitySignup.is_deleted.is_(False),
+        )
+    )
+    if signup is None or signup.status == SignupStatus.CANCELLED.value:
+        raise BizError(CODE_NOT_FOUND, "未找到你的报名记录")
+    if signup.checked_in_at is not None:
+        raise BizError(CODE_ILLEGAL_STATE, "已签到，不能取消报名")
+
+    was_approved = signup.status == SignupStatus.APPROVED.value
+    was_waitlisted = signup.status == SignupStatus.WAITLISTED.value
+    signup.status = SignupStatus.CANCELLED.value
+
+    promoted = None
+    if was_approved:
+        # 名额释放：占用数减一，再从候补队列递补最早一人
+        db.execute(
+            update(Activity)
+            .where(Activity.activity_id == activity_id, Activity.signup_count > 0)
+            .values(signup_count=Activity.signup_count - 1)
+        )
+        db.flush()
+        promoted = _promote_next_waitlisted(db, activity)
+    elif was_waitlisted:
+        activity.waitlist_count = max((activity.waitlist_count or 0) - 1, 0)
+
+    db.commit()
+    message = "已取消报名"
+    if promoted is not None:
+        message += "；释放的名额已自动递补给候补队列中的下一位"
+    return ok(
+        {
+            "signup_id": signup.signup_id,
+            "status": signup.status,
+            "promoted_user_notified": promoted is not None,
+        },
+        message=message,
+    )
+
+
+def _checkin_qrcode_svg(code: str) -> str:
+    """签到码二维码（SVG 文本，前端可直接内嵌展示）。"""
+    import qrcode
+    import qrcode.image.svg
+
+    factory = qrcode.image.svg.SvgPathImage
+    img = qrcode.make(code, image_factory=factory, box_size=14, border=2)
+    import io
+
+    buf = io.BytesIO()
+    img.save(buf)
+    return buf.getvalue().decode("utf-8")
+
+
+@router.post("/{activity_id}/checkin-code", summary="生成/刷新签到码（主办方或管理员，用于扫码签到）")
+def refresh_checkin_code(activity_id: str, current: CurrentUser = Depends(get_current_user), db: Session = Depends(get_db)):
+    activity = _get_or_404(db, activity_id)
+    _require_manage(current, activity)
+    code = new_id("checkin").split("_")[-1].upper()[:6]
+    activity.checkin_code = code
+    db.commit()
+    return ok(
+        CheckinCodeOut(
+            activity_id=activity_id,
+            checkin_code=code,
+            checkin_qrcode_svg=_checkin_qrcode_svg(code),
+            checkin_count=activity.checkin_count or 0,
+        ).model_dump(),
+        message="签到码已生成，请现场展示二维码供参与者扫码",
+    )
+
+
+@router.get("/{activity_id}/checkin-code", summary="查看签到码与二维码（主办方或管理员）")
+def get_checkin_code(activity_id: str, current: CurrentUser = Depends(get_current_user), db: Session = Depends(get_db)):
+    activity = _get_or_404(db, activity_id)
+    _require_manage(current, activity)
+    code = (activity.checkin_code or "").strip()
+    return ok(
+        CheckinCodeOut(
+            activity_id=activity_id,
+            checkin_code=code,
+            checkin_qrcode_svg=_checkin_qrcode_svg(code) if code else "",
+            checkin_count=activity.checkin_count or 0,
+        ).model_dump()
+    )
 
 
 @router.get("/{activity_id}/signups", summary="活动报名名单（主办方或管理员）")

@@ -26,6 +26,10 @@ FONT_CANDIDATES = [
     ("SimSun", r"C:\Windows\Fonts\simsun.ttc", 0),
 ]
 
+# AI 设计的证书背景底纹（组会：背景图案可尝试用 AI 设计）。
+# 文件由 scripts/gen_certificate_bg.py 生成；存在则整幅铺底，缺失时回退到代码绘制的边框。
+BACKGROUND_ASSET = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "app", "assets", "certificate_bg.png")
+
 _INK = HexColor("#2b2b2b")
 _RED = HexColor("#b3121b")
 _GOLD = HexColor("#b08d57")
@@ -132,9 +136,18 @@ def render_certificate(
     c.setTitle(f"{certificate_name} - {holder_name}")
     c.setAuthor("智阅校园")
 
-    # 纸底 + 金色外框 + 红色内框
-    c.setFillColor(_PAPER)
-    c.rect(0, 0, width, height, fill=1, stroke=0)
+    # 纸底 / AI 设计的背景底纹 + 金色外框 + 红色内框
+    if os.path.exists(BACKGROUND_ASSET):
+        try:
+            from reportlab.lib.utils import ImageReader
+
+            c.drawImage(ImageReader(BACKGROUND_ASSET), 0, 0, width=width, height=height, mask="auto")
+        except Exception:  # noqa: BLE001 - 背景图损坏时回退纯色纸底
+            c.setFillColor(_PAPER)
+            c.rect(0, 0, width, height, fill=1, stroke=0)
+    else:
+        c.setFillColor(_PAPER)
+        c.rect(0, 0, width, height, fill=1, stroke=0)
     c.setStrokeColor(_GOLD)
     c.setLineWidth(6)
     c.rect(12 * mm, 12 * mm, width - 24 * mm, height - 24 * mm, fill=0, stroke=1)
@@ -142,10 +155,11 @@ def render_certificate(
     c.setLineWidth(1.2)
     c.rect(16 * mm, 16 * mm, width - 32 * mm, height - 32 * mm, fill=0, stroke=1)
 
-    # 标题
+    # 标题（荣誉证书 / 参与证书）
     c.setFillColor(_RED)
     c.setFont(title_font, 44)
-    c.drawCentredString(width / 2, height - 52 * mm, "荣 誉 证 书")
+    title_spaced = "  ".join(certificate_name)
+    c.drawCentredString(width / 2, height - 52 * mm, title_spaced)
     c.setFillColor(_GOLD)
     c.setFont(body_font, 12)
     c.drawCentredString(width / 2, height - 62 * mm, "CERTIFICATE OF HONOR")
@@ -162,7 +176,7 @@ def render_certificate(
     body_size = 16
     line_height = 12 * mm
     top = height - 96 * mm
-    intro = f"兹证明  {holder_name}  同学"
+    intro = f"兹证明  {holder_name}"
     c.setFont(title_font, 22)
     c.drawCentredString(width / 2, top, intro)
 

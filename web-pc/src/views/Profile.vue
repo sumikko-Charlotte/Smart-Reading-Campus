@@ -57,6 +57,11 @@
               </el-form-item>
             </div>
             <div class="form-grid">
+              <el-form-item label="读者身份">
+                <el-select v-model="info.reader_type" style="width: 100%">
+                  <el-option v-for="t in READER_TYPE" :key="t.value" :label="t.label" :value="t.value" />
+                </el-select>
+              </el-form-item>
               <el-form-item :label="isStaff ? '所属部门' : '学院'">
                 <el-input v-model="info.college" :placeholder="isStaff ? '如图书馆' : '如计算机学院'" />
               </el-form-item>
@@ -293,7 +298,7 @@ import {
   updateProfile
 } from '@/api/user'
 import { useUserStore } from '@/store/user'
-import { USER_ROLE, typeOf } from '@/constants'
+import { READER_TYPE, USER_ROLE, typeOf } from '@/constants'
 import { formatDateTime } from '@/utils/format'
 
 const REQUEST_STATUS = [
@@ -327,7 +332,7 @@ const isVisitor = computed(() => profile.value.role === 'visitor')
 const canRequest = computed(() => profile.value.role !== 'super_admin')
 const ownership = computed(() => new Set(summary.value.permissions || []))
 
-const info = reactive({ name: '', college: '', major: '', grade: '', class_no: '', phone: '', email: '' })
+const info = reactive({ name: '', reader_type: 'student', college: '', major: '', grade: '', class_no: '', phone: '', email: '' })
 const pwd = reactive({ old_password: '', new_password: '', confirm: '' })
 const dialog = reactive({ visible: false, checked: [], reason: '', saving: false })
 
@@ -384,6 +389,7 @@ function fillInfo() {
   const p = profile.value
   Object.assign(info, {
     name: p.name || '',
+    reader_type: p.reader_type || 'student',
     college: p.college || '',
     major: p.major || '',
     grade: p.grade || '',

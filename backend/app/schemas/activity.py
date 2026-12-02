@@ -19,6 +19,9 @@ class ActivityBase(RequestModel):
     title: str = Field(min_length=1, max_length=128)
     subtitle: str = ""
     category: Literal["reading_share", "lecture", "exhibition", "reading_challenge", "book_drift", "other"] = "other"
+    scope: Literal["internal", "social"] = Field(
+        default="internal", description="活动来源范围：internal=馆内活动，social=社会阅读推广"
+    )
     cover_url: str = ""
     summary: str = Field(default="", max_length=255)
     content: str = ""
@@ -28,7 +31,9 @@ class ActivityBase(RequestModel):
     start_at: datetime
     end_at: datetime | None = None
     capacity: int = Field(default=0, ge=0, description="0 表示不限名额")
-    need_certificate: bool = False
+    allow_waitlist: bool = Field(default=True, description="满员后是否允许候补排队")
+    checkout_enabled: bool = Field(default=True, description="是否启用签退；关闭时签到即视为完成")
+    need_certificate: bool = Field(default=True, description="是否生成电子证书（组会口径：所有活动均发证，默认开启）")
     certificate_template_id: str = ""
 
 
@@ -50,6 +55,7 @@ class ActivityUpdate(RequestModel):
     title: str | None = None
     subtitle: str | None = None
     category: str | None = None
+    scope: Literal["internal", "social"] | None = None
     cover_url: str | None = None
     summary: str | None = None
     content: str | None = None
@@ -59,6 +65,8 @@ class ActivityUpdate(RequestModel):
     start_at: datetime | None = None
     end_at: datetime | None = None
     capacity: int | None = Field(default=None, ge=0)
+    allow_waitlist: bool | None = None
+    checkout_enabled: bool | None = None
     need_certificate: bool | None = None
     certificate_template_id: str | None = None
 
@@ -77,6 +85,8 @@ class ActivityOut(ORMModel, ActivityBase):
     organizer_name: str
     signup_count: int
     checkin_count: int
+    waitlist_count: int = 0
+    checkin_code: str = ""
     ai_copy: str
     status: str
     level: str
@@ -115,6 +125,21 @@ class ActivityReviewRequest(RequestModel):
 
 class EmptyPayload(RequestModel):
     pass
+
+
+class CheckinRequest(RequestModel):
+    """签到请求：扫码签到时携带 checkin_code，普通签到可不带。"""
+
+    code: str = Field(default="", max_length=16, description="签到码（扫码签到时必填且与活动签到码一致）")
+
+
+class CheckinCodeOut(RequestModel):
+    """签到码信息（主办方视角）：code 供扫码生成二维码，svg 为二维码图片内容。"""
+
+    activity_id: str
+    checkin_code: str
+    checkin_qrcode_svg: str = ""
+    checkin_count: int = 0
 
 
 class ActivitySignupOut(ORMModel):

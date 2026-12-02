@@ -71,6 +71,28 @@ export const ACTIVITY_CATEGORY = [
   { value: 'other', label: '其他' }
 ]
 
+/** 活动来源范围：馆内活动 / 社会阅读推广（组会要求两类都覆盖） */
+export const ACTIVITY_SCOPE = [
+  { value: 'internal', label: '馆内活动', type: 'primary' },
+  { value: 'social', label: '社会阅读推广', type: 'warning' }
+]
+
+/** 报名状态（含候补） */
+export const SIGNUP_STATUS = [
+  { value: 'approved', label: '已报名', type: 'success' },
+  { value: 'waitlisted', label: '候补中', type: 'warning' },
+  { value: 'pending', label: '待确认', type: 'info' },
+  { value: 'rejected', label: '已拒绝', type: 'danger' },
+  { value: 'cancelled', label: '已取消', type: 'info' }
+]
+
+/** 读者身份类型（与权限角色 role 正交） */
+export const READER_TYPE = [
+  { value: 'student', label: '学生' },
+  { value: 'teacher', label: '教师' },
+  { value: 'other', label: '社会读者' }
+]
+
 export const BOOK_SOURCE = [
   { value: 'library', label: '馆藏图书' },
   { value: 'drift', label: '漂流图书' },

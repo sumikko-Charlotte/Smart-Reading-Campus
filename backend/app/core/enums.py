@@ -21,6 +21,25 @@ class UserStatus(StrEnum):
     DISABLED = "disabled"
 
 
+class ReaderType(StrEnum):
+    """读者身份类型：学生 / 教师 / 其他社会读者。
+
+    与 role（权限角色）正交：role 决定能做什么，reader_type 仅标识读者类别，
+    首版不参与权限判断，为后续「师生统一为读者」留扩展位。
+    """
+
+    STUDENT = "student"
+    TEACHER = "teacher"
+    OTHER = "other"
+
+
+READER_TYPE_LABELS: dict[str, str] = {
+    ReaderType.STUDENT: "学生",
+    ReaderType.TEACHER: "教师",
+    ReaderType.OTHER: "社会读者",
+}
+
+
 class PermissionRequestStatus(StrEnum):
     """权限申请单状态：学生/管理员提交 → 系统管理员审批。"""
 
@@ -37,6 +56,19 @@ class ActivityCategory(StrEnum):
     READING_CHALLENGE = "reading_challenge"
     BOOK_DRIFT = "book_drift"
     OTHER = "other"
+
+
+class ActivityScope(StrEnum):
+    """活动来源范围：馆内活动 / 社会阅读推广活动（组会要求两类都覆盖）。"""
+
+    INTERNAL = "internal"  # 图书馆内部活动
+    SOCIAL = "social"      # 社会阅读推广活动
+
+
+ACTIVITY_SCOPE_LABELS: dict[str, str] = {
+    ActivityScope.INTERNAL: "馆内活动",
+    ActivityScope.SOCIAL: "社会阅读推广",
+}
 
 
 class ActivityStatus(StrEnum):
@@ -130,10 +162,11 @@ class MessageRole(StrEnum):
 
 
 class SignupStatus(StrEnum):
-    """活动报名状态"""
+    """活动报名状态：waitlisted=候补（名额满时排队，有名额释放自动递补）"""
 
     PENDING = "pending"
     APPROVED = "approved"
+    WAITLISTED = "waitlisted"
     REJECTED = "rejected"
     CANCELLED = "cancelled"
 

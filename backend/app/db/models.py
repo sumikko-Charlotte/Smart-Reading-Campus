@@ -63,6 +63,8 @@ class User(Base, TimestampMixin):
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # 数据来源：real=真实（学校脱敏数据或人工录入）/ simulated=AI 模拟，用于在真实数据到位后精确替换
     data_source: Mapped[str] = mapped_column(String(16), default="real", server_default="real", index=True)
+    # 读者身份类型：student / teacher / other，与权限角色 role 正交，暂不参与权限判断
+    reader_type: Mapped[str] = mapped_column(String(16), default="student", server_default="student")
 
 
 class Activity(Base, TimestampMixin):
@@ -72,6 +74,8 @@ class Activity(Base, TimestampMixin):
     title: Mapped[str] = mapped_column(String(128), index=True)
     subtitle: Mapped[str] = mapped_column(String(255), default="")
     category: Mapped[str] = mapped_column(String(32), default="other", index=True)
+    # 活动来源范围：internal=馆内活动 / social=社会阅读推广（组会要求两类都覆盖）
+    scope: Mapped[str] = mapped_column(String(16), default="internal", server_default="internal", index=True)
     cover_url: Mapped[str] = mapped_column(String(255), default="")
     summary: Mapped[str] = mapped_column(String(255), default="")
     content: Mapped[str] = mapped_column(Text, default="")
@@ -85,7 +89,15 @@ class Activity(Base, TimestampMixin):
     capacity: Mapped[int] = mapped_column(Integer, default=0)
     signup_count: Mapped[int] = mapped_column(Integer, default=0)
     checkin_count: Mapped[int] = mapped_column(Integer, default=0)
-    need_certificate: Mapped[bool] = mapped_column(Boolean, default=False)
+    # 候补：满员后是否允许排队，有名额释放时自动递补（组会「自动候补优先，名额释放兜底」）
+    allow_waitlist: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    waitlist_count: Mapped[int] = mapped_column(Integer, default=0)
+    # 扫码签到：主办方生成 6 位签到码，参与者扫码/输码签到
+    checkin_code: Mapped[str] = mapped_column(String(16), default="", server_default="")
+    # 签退是否启用：后台可配（组会「签退视技术实现由后台配置」）；关闭时签到即视为完成
+    checkout_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
+    # 所有活动均生成电子证书（组会「所有活动都发证」），此字段保留兼容旧数据但不作为门槛
+    need_certificate: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
     certificate_template_id: Mapped[str] = mapped_column(String(24), default="")
     ai_copy: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[str] = mapped_column(String(16), default=ActivityStatus.DRAFT.value, index=True)

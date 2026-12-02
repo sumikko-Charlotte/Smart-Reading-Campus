@@ -198,7 +198,12 @@ def match(db: Session, user_id: str, query: str, limit: int) -> dict[str, Any]:
         scored.append((score, book, evidence))
 
     scored.sort(key=lambda item: item[0], reverse=True)
+    keyword_hit_total = sum(1 for _, _, evidence in scored if any("主题命中" in note for note in evidence))
     strategy = "keyword" if keywords else ("profile" if major_cls else "hot")
+    # 读者明确给了偏好，却没有一本书的关键词命中——如实说明，不硬凑
+    no_match = bool(keywords) and keyword_hit_total == 0
+    if no_match:
+        strategy = "no_match"
     items = []
     basis_hit = 0
     for _, book, evidence in scored[:limit]:
@@ -210,6 +215,8 @@ def match(db: Session, user_id: str, query: str, limit: int) -> dict[str, Any]:
             reason = f"与你常读的方向一致，{label}，馆内可借 {book.available_copies} 册。"
         else:
             reason = f"馆内热门，{label}方向，馆内可借 {book.available_copies} 册。"
+        if no_match:
+            reason = f"馆内暂无匹配，热门补充：{reason}"
         items.append(
             {
                 "book_id": book.book_id,
@@ -222,7 +229,9 @@ def match(db: Session, user_id: str, query: str, limit: int) -> dict[str, Any]:
             }
         )
 
-    if not major_cls:
+    if no_match:
+        explanation = f"馆内暂无与「{query}」匹配的书目，以下为馆内热门书目，仅供参考。"
+    elif not major_cls:
         explanation = "暂无借阅画像，先按馆内热度推荐。"
     elif basis_hit == 0:
         explanation = "你常读的分类暂无可借新书，以下为同馆热门。"

@@ -149,6 +149,40 @@ def run_match(db: Session, user_id: str, role: str, payload: dict[str, Any]) -> 
     run = runtime.run(SCENE_MATCH, PROMPTS[SCENE_MATCH], message, ctx, expect_json=True)
 
     items = (run.data or {}).get("items")
+    model_strategy = str((run.data or {}).get("strategy") or "")
+    # 模型诚实地说「馆内没有匹配的书」时，不再降级去凑热门书——
+    # 把这个结论原样透出，宁可空着也不能牛头不对马嘴。
+    if not run.degraded and model_strategy == "no_match":
+        explanation = str((run.data or {}).get("explanation") or "").strip()
+        raw_items = items if isinstance(items, list) else []
+        verified: list[dict[str, Any]] = []
+        for item in raw_items[:limit]:
+            book = db.get(Book, str(item.get("book_id") or ""))
+            if book is None or book.is_deleted:
+                continue
+            reason = str(item.get("reason") or "")[:80]
+            if not reason.startswith("馆内暂无匹配"):
+                reason = f"馆内暂无匹配，热门补充：{reason}"
+            verified.append(
+                {
+                    "book_id": book.book_id,
+                    "title": book.title,
+                    "author": book.author,
+                    "reason": reason,
+                    "evidence": item.get("evidence") if isinstance(item.get("evidence"), list) else [],
+                    "available_copies": book.available_copies,
+                    "lib_location": book.lib_location,
+                    "call_no": book.call_no,
+                }
+            )
+        if not explanation:
+            explanation = "馆内暂无与您的需求匹配的书目。"
+        return _result(
+            SCENE_MATCH,
+            {"strategy": "no_match", "items": verified, "explanation": explanation},
+            run=run,
+        )
+
     if run.degraded or not isinstance(items, list) or not items:
         merged = fallback.match(db, user_id, query, limit)
         return _result(SCENE_MATCH, merged, degraded=True,
@@ -179,6 +213,32 @@ def run_match(db: Session, user_id: str, role: str, payload: dict[str, Any]) -> 
         merged = fallback.match(db, user_id, query, limit)
         return _result(SCENE_MATCH, merged, degraded=True,
                        reason="模型推荐的书目均未通过核对，已转规则匹配", run=run)
+
+    # 兜底校验：读者明确给了偏好，但推荐结果没有一本能跟偏好关键词对上号，
+    # 说明模型是在拿热门书硬凑——此时如实标注「馆内没有匹配」，而不是装作推荐成功。
+    if query:
+        keywords = fallback._keywords(query)
+        if keywords:
+            relevant = False
+            for item in verified:
+                book = db.get(Book, item["book_id"])
+                if book is None:
+                    continue
+                haystack = f"{book.title}{book.author}{book.category}{book.summary}{''.join(book.tags or [])}"
+                if any(word in haystack for word in keywords):
+                    relevant = True
+                    break
+            if not relevant:
+                for item in verified:
+                    if not item["reason"].startswith("馆内暂无匹配"):
+                        item["reason"] = f"馆内暂无匹配，热门补充：{item['reason']}"
+                data = {
+                    "strategy": "no_match",
+                    "items": verified,
+                    "explanation": f"馆内暂无与「{query}」匹配的书目，以下为馆内热门书目，仅供参考。",
+                    "dropped_unverified": dropped,
+                }
+                return _result(SCENE_MATCH, data, run=run)
 
     data = {
         "strategy": (run.data or {}).get("strategy") or "profile",

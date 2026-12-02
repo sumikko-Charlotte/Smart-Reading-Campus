@@ -32,6 +32,12 @@
           </el-form-item>
         </div>
 
+        <el-form-item label="读者身份">
+          <el-radio-group v-model="form.reader_type">
+            <el-radio-button v-for="t in readerTypeOptions" :key="t.value" :value="t.value">{{ t.label }}</el-radio-button>
+          </el-radio-group>
+        </el-form-item>
+
         <el-form-item :label="form.role === 'admin' ? '所属部门' : '学院'">
           <el-input v-model="form.college" size="large" :placeholder="form.role === 'admin' ? '如图书馆' : '如计算机学院'" clearable />
         </el-form-item>
@@ -92,8 +98,15 @@ const roleOptions = [
   { value: 'admin', label: '管理员', desc: '活动审批、图书漂流运营、活动总结', icon: Setting }
 ]
 
+const readerTypeOptions = [
+  { value: 'student', label: '学生' },
+  { value: 'teacher', label: '教师' },
+  { value: 'other', label: '社会读者' }
+]
+
 const form = reactive({
   role: 'student',
+  reader_type: 'student',
   student_no: '',
   name: '',
   college: '',
@@ -132,6 +145,7 @@ async function onSubmit() {
   try {
     await store.register({
       role: form.role,
+      reader_type: form.reader_type,
       student_no: form.student_no.trim(),
       name: form.name.trim(),
       college: form.college.trim(),

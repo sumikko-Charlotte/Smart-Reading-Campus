@@ -41,9 +41,15 @@
         <p class="feed-excerpt">{{ item.excerpt || '—' }}</p>
 
         <div v-if="item.item_type === 'activity'" class="feed-meta">
+          <el-tag :type="typeOf(ACTIVITY_SCOPE, item.scope)" effect="plain" size="small">
+            {{ labelOf(ACTIVITY_SCOPE, item.scope) }}
+          </el-tag>
           <span>{{ formatDateTime(item.start_at) }}</span>
           <span v-if="item.location">{{ item.location }}</span>
-          <span>{{ item.signup_count }} 人报名{{ item.capacity ? ` / ${item.capacity}` : '' }}</span>
+          <span>
+            {{ item.signup_count }} 人报名{{ item.capacity ? ` / ${item.capacity}` : '' }}
+            <template v-if="item.waitlist_count > 0">，候补 {{ item.waitlist_count }} 人</template>
+          </span>
         </div>
         <div v-else class="feed-meta">
           <span>活动：{{ item.activity_title }}</span>
@@ -75,7 +81,7 @@
             size="small"
             :loading="signingId === item.activity_id"
             @click="signup(item)"
-          >报名</el-button>
+          >{{ isWaitlistable(item) ? '满员，候补报名' : '报名' }}</el-button>
 
           <el-tag
             v-if="checkinHint(item)"
@@ -131,7 +137,7 @@ import { Plus, Refresh } from '@element-plus/icons-vue'
 import { getActivityFeed, signupActivity } from '@/api/activity'
 import { getActivitySummary } from '@/api/summary'
 import { useUserStore } from '@/store/user'
-import { ACTIVITY_STATUS, PERM, labelOf, typeOf } from '@/constants'
+import { ACTIVITY_SCOPE, ACTIVITY_STATUS, PERM, labelOf, typeOf } from '@/constants'
 import { formatDateTime } from '@/utils/format'
 
 const store = useUserStore()
@@ -165,14 +171,18 @@ function canSignup(item) {
   const start = item.signup_start_at ? Date.parse(item.signup_start_at) : 0
   const end = Date.parse(item.signup_end_at || item.start_at)
   return now >= start && now < end && now < Date.parse(item.start_at)
-    && (!item.capacity || item.signup_count < item.capacity)
+}
+
+/** 名额已满但允许候补：按钮文案改为「候补报名」 */
+function isWaitlistable(item) {
+  return Boolean(item.capacity) && (item.signup_count || 0) >= item.capacity && item.allow_waitlist !== false
 }
 
 function checkinHint(item) {
   if (item.item_type !== 'activity' || !item.is_joined) return ''
   const signup = item.my_signup || {}
   if (signup.checked_out_at) return ''
-  if (signup.checked_in_at) return '去签退'
+  if (signup.checked_in_at) return item.checkout_enabled === false ? '' : '去签退'
   if (!['published', 'signup_closed', 'ongoing', 'finished'].includes(item.status)) return ''
   const start = Date.parse(item.start_at)
   if (Number.isFinite(start) && Date.now() < start - 30 * 60 * 1000) return ''
@@ -204,7 +214,7 @@ async function signup(item) {
   signingId.value = item.activity_id
   try {
     await signupActivity(item.activity_id)
-    ElMessage.success('报名成功')
+    ElMessage.success(isWaitlistable(item) ? '名额已满，已加入候补队列；有名额释放将自动递补' : '报名成功')
     await load()
   } finally {
     signingId.value = ''

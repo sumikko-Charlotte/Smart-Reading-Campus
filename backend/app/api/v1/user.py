@@ -94,6 +94,7 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
         student_no=payload.student_no,
         name=payload.name,
         role=payload.role,
+        reader_type=payload.reader_type,
         college=payload.college,
         major=payload.major,
         grade=payload.grade,
@@ -238,6 +239,10 @@ def update_user(user_id: str, payload: UserUpdate, current: CurrentUser = Depend
             raise BizError(1001, f"{key} 不允许为 null")
         if value is None and key in {"college", "major", "class_no", "grade", "phone", "email", "avatar_url"}:
             value = ""
+        if key == "reader_type":
+            # 读者身份仅登记类别，不影响权限；visitor 公共账号同样不允许改
+            if row.role == UserRole.VISITOR.value:
+                continue
         # 自己不能把自己禁用，避免唯一管理员被锁在门外
         if key == "status" and current.user_id == user_id and value != UserStatus.ACTIVE.value:
             raise BizError(1005, "不能禁用当前登录账号")

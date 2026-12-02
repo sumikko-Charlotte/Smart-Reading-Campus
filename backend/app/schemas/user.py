@@ -7,6 +7,7 @@ from pydantic import Field
 from app.schemas.common import ORMModel, RequestModel
 
 RoleLiteral = Literal["visitor", "student", "admin", "super_admin"]
+ReaderTypeLiteral = Literal["student", "teacher", "other"]
 
 
 class UserBase(RequestModel):
@@ -34,6 +35,7 @@ class UserUpdate(RequestModel):
     phone: str | None = None
     email: str | None = None
     avatar_url: str | None = None
+    reader_type: ReaderTypeLiteral | None = Field(default=None, description="读者身份：student/teacher/other")
     status: Literal["active", "disabled"] | None = None
 
 
@@ -42,6 +44,7 @@ class UserOut(ORMModel, UserBase):
     student_no: str
     role: str
     role_label: str = ""
+    reader_type: str = "student"
     status: str
     # 有效权限（角色默认 - 收回 + 额外授予），由接口计算后填入
     permissions: list[str] = Field(default_factory=list)
@@ -64,6 +67,7 @@ class RegisterRequest(RequestModel):
     name: str = Field(min_length=1, max_length=64)
     password: str = Field(min_length=6, max_length=64)
     role: Literal["student", "admin"] = Field(default="student", description="student=学生，admin=普通管理员")
+    reader_type: ReaderTypeLiteral = Field(default="student", description="读者身份：student/teacher/other")
     college: str = Field(default="", max_length=64)
     major: str = Field(default="", max_length=64)
     grade: str = Field(default="", max_length=16)

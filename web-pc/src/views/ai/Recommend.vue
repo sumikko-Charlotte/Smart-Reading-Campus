@@ -25,9 +25,21 @@
     </div>
 
     <div v-loading="loading" class="recommend-wrap">
-      <el-empty v-if="!items.length && !loading" description="点击「生成推荐」获取书目与推荐理由" />
+      <el-alert
+        v-if="explanation"
+        :title="explanation"
+        :type="noMatch ? 'warning' : 'info'"
+        show-icon
+        :closable="false"
+        style="margin-bottom: 16px"
+      />
 
-      <el-row v-else :gutter="16">
+      <el-empty
+        v-if="!items.length && !loading"
+        :description="noMatch && explanation ? explanation : '点击「生成推荐」获取书目与推荐理由'"
+      />
+
+      <el-row v-else-if="items.length" :gutter="16">
         <el-col v-for="(item, index) in items" :key="item.book.book_id" :xs="24" :sm="12" :md="8">
           <el-card class="book-card" shadow="hover">
             <div class="rank">TOP {{ index + 1 }}</div>
@@ -88,6 +100,8 @@ import { PERM } from '@/constants'
 const store = useUserStore()
 const loading = ref(false)
 const items = ref([])
+const explanation = ref('')
+const noMatch = ref(false)
 const form = reactive({ extra_prompt: '', limit: 6 })
 
 const dialogVisible = ref(false)
@@ -99,12 +113,22 @@ async function onRecommend() {
   if (loading.value) return
   loading.value = true
   items.value = []
+  explanation.value = ''
+  noMatch.value = false
   try {
     const data = await recommendBooks({ extra_prompt: form.extra_prompt, limit: form.limit })
     items.value = data.items
-    ElMessage.success(`已生成 ${data.items.length} 条推荐`)
+    explanation.value = data.explanation || ''
+    noMatch.value = data.strategy === 'no_match'
+    if (noMatch.value) {
+      // 馆内确实没有匹配的书：如实提示，不算失败
+      ElMessage.warning(explanation.value || '馆内暂无与您的需求匹配的书目')
+    } else {
+      ElMessage.success(`已生成 ${data.items.length} 条推荐`)
+    }
   } catch (error) {
     items.value = []
+    explanation.value = ''
   } finally {
     loading.value = false
   }
